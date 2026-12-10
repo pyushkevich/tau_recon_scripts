@@ -25,6 +25,10 @@ PHAS_SERVER="https://histo.itksnap.org"
 PHAS_ANNOT_TASK=2
 PHAS_REGEVAL_TASK=6
 
+# nnU-Net model for blockface segmentation, stored on Hugging Face as
+# <org>/<repo>[/<path to model folder>][@<revision>] (see nnunet_slide/README.md)
+NNUNET_BLOCKFACE=upennpatchlab/mtl_blockface_nnunet/Dataset005_Blockface_Fixed/nnUNetTrainer_100epochs__nnUNetPlans__2d
+
 # Run kubectl with additional options
 function kube()
 {
@@ -1251,6 +1255,99 @@ function blockface_multichannel_all()
   done < "$MDIR/blockface_src.txt"
 }
 
+# Run the nnU-Net blockface model ($NNUNET_BLOCKFACE) on the blockface images
+# of a block that have no segmentation yet (all of them if force is set). The
+# images are processed in batches, one Kubernetes job per batch, and the
+# segmentations are written to bf_proc/<slide>/preproc/<slide>_nnunet_seg.nii.gz
+function blockface_nnunet_block()
+{
+  local id block force dryrun args JOB YAML
+  read -r id block force dryrun args <<< "$@"
+
+  if [[ ! $NNUNET_BLOCKFACE ]]; then
+    echo "NNUNET_BLOCKFACE is not set at the top of svs_to_cloud.sh"
+    return 255
+  fi
+
+  # Read remote listing of JPEGs and of the existing segmentations
+  local SPECIMEN_BF_GCP_ROOT="gs://mtl_histology/${id}"
+  local SUFFIX="_nnunet_seg.nii.gz"
+  local FREMOTE=$(mktemp "/tmp/bf_nn_lst_${id}_${block}.XXXXXX")
+  local FREMOTEPROC=$(mktemp "/tmp/bf_nn_prc_${id}_${block}.XXXXXX")
+  gsutil ls "$SPECIMEN_BF_GCP_ROOT/bf_raw/${id}_${block}_*_05.jpg" \
+            "$SPECIMEN_BF_GCP_ROOT/bf_raw/${id}_${block}_*_10.jpg" > $FREMOTE 2>/dev/null || true
+  gsutil ls "$SPECIMEN_BF_GCP_ROOT/bf_proc/${id}_${block}_*/preproc/*${SUFFIX}" > $FREMOTEPROC 2>/dev/null || true
+
+  # Input/output pairs for the images that need processing
+  local -a PAIRS=()
+  local fn base out
+  while IFS= read -r fn; do
+    base=$(basename "$fn" .jpg)
+    out="$SPECIMEN_BF_GCP_ROOT/bf_proc/${base}/preproc/${base}${SUFFIX}"
+    if [[ $force -gt 0 ]] || ! grep -qxF "$out" $FREMOTEPROC; then
+      PAIRS+=("$fn $out")
+    fi
+  done < $FREMOTE
+  rm -f $FREMOTE $FREMOTEPROC
+
+  # Check if any images to do
+  if [[ ${#PAIRS[@]} -eq 0 ]]; then
+    echo "No blockface images require nnU-Net processing for $id $block"
+    return
+  fi
+
+  # Create a job for every batch of images. The job ID depends on the model and
+  # the list of images, so identical jobs that already exist are not resubmitted
+  local BS=40 i p ARGS
+  for ((i=0; i<${#PAIRS[@]}; i+=BS)); do
+    ARGS=""
+    for p in "${PAIRS[@]:i:BS}"; do
+      ARGS="$ARGS -b $p"
+    done
+    JOB=$(echo "$NNUNET_BLOCKFACE $ARGS" | md5sum | cut -c 1-6)
+    YAML=/tmp/nnunet_bf_${JOB}.yaml
+
+    # Do YAML substitution
+    cat $ROOT/scripts/yaml/nnunet.template.yaml | \
+      sed -e "s/%JOBID%/${JOB}/g" -e "s|%MODEL%|${NNUNET_BLOCKFACE}|g" -e "s|%ARGS%|${ARGS}|g" > $YAML
+
+    # Run the yaml
+    local n=$(( ${#PAIRS[@]} - i < BS ? ${#PAIRS[@]} - i : BS ))
+    echo "Scheduling nnU-Net job $id $block images $((i+1))-$((i+n)) of ${#PAIRS[@]} $YAML"
+    run_kube_job $YAML $dryrun
+  done
+}
+
+function blockface_nnunet_all()
+{
+  # Read the command-line options
+  local force=0
+  local dryrun=0
+
+  while getopts "FD" opt; do
+    case $opt in
+      F) force=1;;
+      D) dryrun=1;;
+      \?) echo "Unknown option $OPTARG"; exit 2;;
+    esac
+  done
+
+  # Get remaining args
+  shift $((OPTIND - 1))
+
+  # Specimen regexp
+  REGEXP=$1
+
+  # Process the individual blocks
+  while read -r id blocks; do
+    if [[ $id =~ $REGEXP ]]; then
+      for b in $blocks; do
+        blockface_nnunet_block $id $b ${force} ${dryrun}
+      done
+    fi
+  done < "$MDIR/blockface_src.txt"
+}
+
 # Bring files from the cloud to local storage
 function rsync_bf_proc()
 {
@@ -1305,6 +1402,7 @@ function usage()
   echo "Blockface functions:"
   echo "  blockface_preprocess_all [regex]            : Run basic preprocessing on BF images in GCP"
   echo "  blockface_multichannel_all [regex]          : Run feature extraction on BF images in GCP"
+  echo "  blockface_nnunet_all [-D] [-F] [regex]      : Run nnU-Net model \$NNUNET_BLOCKFACE on BF images in GCP"
   echo "  rsync_bf_proc_all [regex]                   : Download remote BF processing results"
   echo "Common options:"
   echo "  -D                                          : Dry run: just show slides that need action"

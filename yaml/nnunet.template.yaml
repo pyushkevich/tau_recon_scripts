@@ -1,0 +1,43 @@
+# Run an nnU-Net model from Hugging Face on an image in GCS (see nnunet_slide/).
+# Placeholders: %JOBID%, %MODEL% (<org>/<repo>[/<path>][@<rev>]) and %ARGS%
+# (the other options of run_nnunet.py, e.g. "-i gs://... -o gs://... [-p gs://..._%03d.nii.gz]"
+# or a list of "-b gs://input gs://output" pairs). For private Hugging Face repos, create a secret with the token:
+#   kubectl create secret generic hf-token --from-literal=token=hf_...
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nnunet-job-%JOBID%
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      name: nnunet-pod
+    spec:
+      volumes:
+        - name: google-cloud-key
+          secret:
+            secretName: gse-key
+      containers:
+      - name: nnunet-container
+        image: pyushkevich/tau-nnunet:latest
+        command: ["/bin/bash", "-c"]
+        args: ["python /app/run_nnunet.py -m '%MODEL%' %ARGS%"]
+        resources:
+          limits:
+            nvidia.com/gpu: 1
+            memory: "16Gi"
+        volumeMounts:
+          - name: google-cloud-key
+            mountPath: /var/secrets/google
+        env:
+          - name: GOOGLE_APPLICATION_CREDENTIALS
+            value: /var/secrets/google/key.json
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+                optional: true
+      restartPolicy: Never
+      activeDeadlineSeconds: 10800
