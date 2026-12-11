@@ -34,6 +34,7 @@ All three main scripts use the same dispatch pattern: parse `getopts` flags, the
 
 - `yaml/*.template.yaml` — Kubernetes Job templates for GCP processing; `svs_to_cloud.sh` replaces `%PLACEHOLDER%` tokens (e.g. `%JOBID%`, `%INPUT%`) before `kubectl apply`.
 - `histo-preproc/` — Docker image and scripts for slide preprocessing (openslide, x16 pyramid generation) run in the cloud; `histo-burden/` — WildCat burden inference.
+- `nnunet_slide/` — Docker image (`run_nnunet.py`) that runs a Hugging Face hosted nnU-Net v2 model on a gs:// image and uploads the segmentation/posteriors; job template `yaml/nnunet.template.yaml`.
 - `lightbox.sh <lb_*.json> <output> ...` — builds the QC montage images (e.g. `work/<id>/qc/*.png`) from a JSON layout spec; `itksnap/dispmap_*.txt`, `labels16.txt`, `hot_colormap.txt` — display/label assets used when building workspaces and QC images.
 - Root-level `.py`/`.R` files are helpers called from the shell pipelines (e.g. `blockface_z_match.R`, `process_raw_slide.py`, `read_manifest_gdrive.py` / `download_gdrive_csv.py` for manifests kept in Google Sheets).
 - Manifest CSVs edited in Excel can end up with Windows line endings and break the scripts; fix them with `dos2unix` (see `docs/source/tips_and_tricks.md`).
