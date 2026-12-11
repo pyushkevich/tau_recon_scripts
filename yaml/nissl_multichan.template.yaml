@@ -15,7 +15,7 @@ spec:
             secretName: gse-key
       containers:
       - name: my-gpu-container-torch
-        image: pyushkevich/tangle-cnn-prod:latest
+        image: pyushkevich/tangle-cnn-prod:0.98.5
         command: ["/bin/bash"]
         args: ["scripts/process_nissl.sh", "cfn-cluster-test", "%ID%", "%SVS%"]
         resources:

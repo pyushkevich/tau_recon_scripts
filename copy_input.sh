@@ -114,7 +114,8 @@ function copy_hires_mri()
       fi
 
       # Copy needed files
-      /home/pauly2/local/bin/fw download -o $FN "$FWPATH"
+      ### /home/pauly2/local/bin/fw download -o $FN "$FWPATH"
+      python $ROOT/scripts/fw_download.py "$FWPATH" $FN
 
       # Compress if needed
       if [[ $FN =~ nii$ ]]; then

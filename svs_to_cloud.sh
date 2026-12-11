@@ -1204,7 +1204,7 @@ function blockface_multichannel_block()
   local SEC1=$(cat $FSEC | sort -u -n | tail -n 1)
 
   # Create jobs for every batch of sections
-  local BS=5
+  local BS=1
   for ((s=SEC0; s<=SEC1; s+=BS)); do
     # Generate a job ID and YAML file
     JOB=$(echo $id $block $s | md5sum | cut -c 1-6)
