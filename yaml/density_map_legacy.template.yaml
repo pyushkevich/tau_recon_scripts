@@ -30,3 +30,5 @@ spec:
             value: /var/secrets/google/key.json
       restartPolicy: Never
       activeDeadlineSeconds: 15000
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4
